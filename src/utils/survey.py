@@ -45,6 +45,7 @@ class Survey(Named):
     evaluate_by: tuple[Feature, ...]        # features to evaluate by
 
     target_dtype: pl.DataType = pl.Float64  # the targets' type after reading
+    target_min: float | None = None         # lowest possible target value (e.g. 0 for hours); predictions are clipped to it
     weight: Variable | None = None          # survey weight
     sample_filter: pl.Expr | None = None    # who the survey represents
 
@@ -88,7 +89,8 @@ class Survey(Named):
     
     def prediction_inputs(self, model_path, year = None, survey_sample = None):
         predictors_folder = self.get_predictors_folder(year = year, survey_sample = survey_sample)
-        return [model_path.read_bytes(), predictors_folder.name]
+        return [model_path.read_bytes(), predictors_folder.name,
+                *([f"target_min={self.target_min}"] if self.target_min is not None else [])]
     
     def get_prediction_folder(self, model: Model, year: int | None = None, survey_sample: Survey | None = None) -> Path:
         """Get the path of the predictions for the training data, test data, or data of a year"""
@@ -134,6 +136,10 @@ class Survey(Named):
                                                start = pl.col(self.date.name).clip(first, last),
                                                mid = (pl.col(self.date.name) + half).clip(first, last))
                                  .collect())
+
+        if self.target_min is not None:
+            below = responses.select(pl.sum_horizontal(targets < self.target_min)).to_series().sum()
+            assert not below, f"{self.name}: {below} target values are below target_min ({self.target_min})"
 
         negative = responses.select(pl.sum_horizontal(targets < 0)).to_series().sum()
         if negative:
@@ -365,6 +371,8 @@ class Survey(Named):
 
         targets = self.get_target_columns()
         pred = (pipeline or self.read_model(model = model)).predict(X)
+        if self.target_min is not None:
+            pred = np.maximum(pred, self.target_min)
         log.info(f"{self.name}: predicted")
 
         return X.select(self.unit.cols).hstack(

@@ -35,6 +35,7 @@ class Surveys(Namespace):
         duration = 7,
 
         target_pattern = r"^activity_.*$",
+        target_min = 0.0,                                   # hours cannot be negative
         predictors = (*features_of(PERSON | HH_SPELL | MONTH),
                       *features_of(HH_SPELL | MONTH)),
 
